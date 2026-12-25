@@ -69,6 +69,15 @@ type downloader struct {
 	progress chaptarr.Progress
 	err      error
 	during   func() // runs while a call is under way
+
+	finish    chaptarr.Import // what the next FinishImport returns
+	finishErr error
+	running   []chaptarr.Import // what each FinishImport was given
+}
+
+func (d *downloader) FinishImport(_ context.Context, _ int, _ audible.Book, running chaptarr.Import) (chaptarr.Import, error) {
+	d.running = append(d.running, running)
+	return d.finish, d.finishErr
 }
 
 func (d *downloader) Add(context.Context, audible.Book) (int, error) {
@@ -359,4 +368,66 @@ func TestReadyWhenChaptarrFiledItElsewhere(t *testing.T) {
 	if got := r.want(Ready); got.Note != "" {
 		t.Fatalf("note = %q", got.Note)
 	}
+}
+
+func TestStuckImport(t *testing.T) {
+	stuck := chaptarr.Progress{Stage: chaptarr.Blocked, Message: "Stuck.", Importable: true}
+	begin := func(t *testing.T) *rig {
+		r := newRig(t)
+		r.create(anna)
+		r.approve()
+		r.dl.progress = stuck
+		return r
+	}
+	t.Run("finished", func(t *testing.T) {
+		r := begin(t)
+		r.dl.finish = chaptarr.Import{Command: 5}
+		r.tick()
+		if got := r.only(); got.Status != Importing || got.Import == nil || got.Import.Command != 5 {
+			t.Fatalf("after the start: %+v", got)
+		}
+		// Silo can see the file already, but Chaptarr isn't done with it.
+		r.lib.id = "x"
+		r.dl.finish = chaptarr.Import{Command: 6, Link: true}
+		r.tick()
+		if got := r.only(); got.Status != Importing || !got.Import.Link {
+			t.Fatalf("while linking: %+v", got)
+		}
+		r.dl.finish, r.dl.progress = chaptarr.Import{}, chaptarr.Progress{Stage: chaptarr.Imported}
+		r.tick()
+		if got := r.only(); got.Status != Ready || got.Import != nil || got.Note != "" {
+			t.Fatalf("at the end: %+v", got)
+		}
+		if len(r.dl.running) != 3 || r.dl.running[1].Command != 5 || r.dl.running[2].Command != 6 {
+			t.Fatalf("calls: %+v", r.dl.running)
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		r := begin(t)
+		r.dl.finishErr = errors.New("another book")
+		r.tick()
+		first := r.only()
+		r.dl.err = errors.New("offline")
+		r.tick()
+		r.dl.err = nil
+		r.tick()
+		got := r.only()
+		if got.Status != Problem || got.Note != first.Note || len(r.dl.running) != 1 {
+			t.Fatalf("got %+v after %d tries", got, len(r.dl.running))
+		}
+		if _, err := r.Retry(t.Context(), dune); err != nil || len(r.dl.running) != 2 {
+			t.Fatalf("retry: %v, %d tries", err, len(r.dl.running))
+		}
+	})
+	t.Run("done without files", func(t *testing.T) {
+		r := begin(t)
+		r.dl.finish = chaptarr.Import{Command: 5}
+		r.tick()
+		r.dl.finish = chaptarr.Import{}
+		r.tick()
+		r.tick()
+		if got := r.only(); got.Status != Problem || len(r.dl.running) != 2 {
+			t.Fatalf("got %+v after %d tries", got, len(r.dl.running))
+		}
+	})
 }

@@ -51,6 +51,11 @@ type Request struct {
 	CreatedAt  time.Time    `json:"created_at"`
 	UpdatedAt  time.Time    `json:"updated_at"`
 
+	// Import is an import that the plugin runs in Chaptarr. ImportError says
+	// why the last one failed, and stops it from trying the download again.
+	Import      *chaptarr.Import `json:"import,omitempty"`
+	ImportError string           `json:"import_error,omitempty"`
+
 	Attempts   int       `json:"attempts,omitempty"`
 	NextTry    time.Time `json:"next_try,omitzero"`
 	Lease      string    `json:"lease,omitempty"`
@@ -99,6 +104,7 @@ type Library interface {
 type Downloader interface {
 	Add(ctx context.Context, book audible.Book) (id int, err error)
 	Progress(ctx context.Context, id int) (chaptarr.Progress, error)
+	FinishImport(ctx context.Context, id int, book audible.Book, running chaptarr.Import) (chaptarr.Import, error)
 }
 
 // Services are the outside services, as currently configured. Library and
@@ -238,6 +244,7 @@ func (s *Service) change(ctx context.Context, asin string, apply func(*Request),
 		}
 		r.Reason, r.Note, r.Percent, r.Attempts = "", "", 0, 0
 		r.NextTry, r.Lease, r.LeaseUntil = time.Time{}, "", time.Time{}
+		r.Import, r.ImportError = nil, ""
 		apply(r)
 		r.UpdatedAt = s.now()
 		return r, nil
@@ -333,9 +340,10 @@ func (s *Service) step(ctx context.Context, r *Request) {
 		}
 		track(ctx, services.Downloader, r)
 		// Chaptarr can file a download under another entry for the same book.
-		// It then never finishes this one, though Silo has the book.
+		// It then never finishes this one, though Silo has the book. An import
+		// that runs still has to clear Chaptarr's queue.
 		if r.Status != Downloaded {
-			if inLibrary(ctx, services.Library, r.Book) {
+			if r.Import == nil && inLibrary(ctx, services.Library, r.Book) {
 				r.Status, r.Note, r.Percent = Ready, "", 0
 			}
 			return
@@ -355,8 +363,15 @@ func (s *Service) step(ctx context.Context, r *Request) {
 	}
 }
 
-// track asks Chaptarr how r's download is going.
+// track asks Chaptarr how r's download is going, and finishes the import when
+// Chaptarr stopped at it.
 func track(ctx context.Context, downloader Downloader, r *Request) {
+	finished := false
+	if r.Import != nil {
+		if finished = finishImport(ctx, downloader, r); !finished {
+			return
+		}
+	}
 	progress, err := downloader.Progress(ctx, r.ChaptarrID)
 	if errors.Is(err, chaptarr.ErrGone) {
 		r.Status, r.ChaptarrID, r.Percent, r.Note = Problem, 0, 0, internal.Sentence(err)
@@ -367,11 +382,22 @@ func track(ctx context.Context, downloader Downloader, r *Request) {
 		return
 	}
 	r.Percent, r.Note = progress.Percent, progress.Message
+	if progress.Importable {
+		if finished {
+			r.ImportError = "Chaptarr finished the import, but the book still has no files."
+		}
+		if r.ImportError == "" {
+			r.Import = &chaptarr.Import{}
+			finishImport(ctx, downloader, r)
+			return
+		}
+		r.Note = r.ImportError
+	}
 	switch progress.Stage {
 	case chaptarr.Searching:
 		r.Status = Searching
 	case chaptarr.Downloading:
-		r.Status = Downloading
+		r.Status, r.ImportError = Downloading, ""
 	case chaptarr.Importing:
 		r.Status = Importing
 	case chaptarr.Blocked:
@@ -379,6 +405,24 @@ func track(ctx context.Context, downloader Downloader, r *Request) {
 	case chaptarr.Imported:
 		r.Status = Downloaded
 	}
+}
+
+// finishImport starts or follows an import in Chaptarr. It reports whether the
+// import is done.
+func finishImport(ctx context.Context, downloader Downloader, r *Request) bool {
+	running, err := downloader.FinishImport(ctx, r.ChaptarrID, r.Book, *r.Import)
+	r.Percent = 0
+	switch {
+	case err != nil:
+		r.ImportError = "Chaptarr stopped at the import, and the plugin couldn't finish it. " + internal.Sentence(err)
+		r.Status, r.Import, r.Note = Problem, nil, r.ImportError
+		return false
+	case running.Command > 0:
+		r.Status, r.Import, r.Note = Importing, &running, "Chaptarr stopped at the import, so the plugin is finishing it."
+		return false
+	}
+	r.Import, r.Note = nil, ""
+	return true
 }
 
 // inLibrary reports whether Silo surely has the book.

@@ -3,14 +3,13 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,13 +17,44 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
-      - name: Package
+      - run: make release
+
+  # Releases the version in manifest.json, unless it is released already. Silo
+  # reads the catalog.json of the newest release.
+  release:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for a new version
+        id: version
         run: |
-          VERSION="$(jq -r .version manifest.json)"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
-          make package GOARCH=amd64 VERSION="$VERSION"
-          make package GOARCH=arm64 VERSION="$VERSION"
-      - uses: actions/upload-artifact@v4
+          version="$(jq -r .version manifest.json)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version in manifest.json must look like 1.2.3."
+            exit 1
+          fi
+          tags="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -qxF "v$version" <<< "$tags"; then
+            echo "::notice::$version is released already. Raise the version in manifest.json to release these changes."
+          else
+            echo "new=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-go@v5
+        if: steps.version.outputs.new
         with:
-          name: plugin
-          path: dist/*.zip
+          go-version-file: go.mod
+      - name: Release
+        if: steps.version.outputs.new
+        env:
+          VERSION: ${{ steps.version.outputs.new }}
+        run: |
+          make release VERSION="$VERSION" REPO="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          cd "dist/$VERSION"
+          gh release create "v$VERSION" plugin-* ./*.zip catalog.json --target "$GITHUB_SHA" --title "$VERSION" --generate-notes

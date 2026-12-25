@@ -202,9 +202,13 @@ type Progress struct {
 	Stage   Stage
 	Percent int
 	Message string
+	// Importable is set when the files are there and FinishImport may help.
+	Importable bool
 }
 
 type queueItem struct {
+	ID             int     `json:"id"`
+	DownloadID     string  `json:"downloadId"`
 	Size           float64 `json:"size"`
 	SizeLeft       float64 `json:"sizeleft"`
 	State          string  `json:"trackedDownloadState"`
@@ -218,27 +222,36 @@ type queueItem struct {
 
 // Progress reads a book's files and downloads.
 func (c *Client) Progress(ctx context.Context, bookID int) (Progress, error) {
-	id := strconv.Itoa(bookID)
-	var book struct {
-		HasFiles bool `json:"hasFiles"`
-	}
-	_, err := c.http.Do(ctx, http.MethodGet, "/api/v1/book/"+id, nil, nil, &book)
-	var se *internal.StatusError
-	if errors.As(err, &se) && se.Status == http.StatusNotFound {
-		return Progress{}, ErrGone
-	}
+	has, err := c.hasFiles(ctx, bookID)
 	if err != nil {
 		return Progress{}, err
 	}
-	if book.HasFiles {
+	if has {
 		return Progress{Stage: Imported}, nil
 	}
-	var queue []queueItem
-	_, err = c.http.Do(ctx, http.MethodGet, "/api/v1/queue/details", url.Values{"bookIds": {id}, "includeBook": {"false"}}, nil, &queue)
+	queue, err := c.queue(ctx, bookID)
 	if err != nil {
 		return Progress{}, err
 	}
 	return summarize(queue), nil
+}
+
+func (c *Client) hasFiles(ctx context.Context, bookID int) (bool, error) {
+	var book struct {
+		HasFiles bool `json:"hasFiles"`
+	}
+	_, err := c.http.Do(ctx, http.MethodGet, "/api/v1/book/"+strconv.Itoa(bookID), nil, nil, &book)
+	var se *internal.StatusError
+	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		return false, ErrGone
+	}
+	return book.HasFiles, err
+}
+
+func (c *Client) queue(ctx context.Context, bookID int) ([]queueItem, error) {
+	var queue []queueItem
+	_, err := c.http.Do(ctx, http.MethodGet, "/api/v1/queue/details", url.Values{"bookIds": {strconv.Itoa(bookID)}, "includeBook": {"false"}}, nil, &queue)
+	return queue, err
 }
 
 // summarize reports the download that is furthest along. Failed ones don't
@@ -260,11 +273,11 @@ func (q queueItem) progress() (Progress, int) {
 		return Progress{Stage: Importing}, 5
 	case "importpending":
 		if !strings.EqualFold(q.Status, "ok") && q.Status != "" {
-			return Progress{Stage: Blocked, Message: q.message("Chaptarr couldn't import the download")}, 3
+			return Progress{Stage: Blocked, Message: q.message("Chaptarr couldn't import the download"), Importable: true}, 3
 		}
 		return Progress{Stage: Importing}, 5
 	case "importblocked":
-		return Progress{Stage: Blocked, Message: q.message("Chaptarr couldn't import the download")}, 3
+		return Progress{Stage: Blocked, Message: q.message("Chaptarr couldn't import the download"), Importable: true}, 3
 	case "downloadfailed", "downloadfailedpending", "ignored":
 		return Progress{Stage: Searching, Message: "A download failed. Chaptarr decides whether to try another one."}, 1
 	}

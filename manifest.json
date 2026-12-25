@@ -1,6 +1,6 @@
 {
   "plugin_id": "13shaneo.audiobook-requests",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "metadata": {
@@ -8,6 +8,8 @@
   },
   "presentation": {
     "display_name": "Audiobook Requests",
+    "source_url": "https://github.com/13shaneo/silo-plugin-audiobook-requests",
+    "changelog_url": "https://github.com/13shaneo/silo-plugin-audiobook-requests/releases",
     "summary": "Search for and request audiobooks inside Silo. An administrator approves them and Chaptarr downloads them.",
     "description_markdown": "Adds an **Audiobook Requests** page to Silo's menu in a browser.\n\n- Anyone who is signed in can search Audible's catalog and request a book.\n- An administrator approves or declines each request on the same page.\n- Approved books go to **Chaptarr**, which finds and downloads them.\n- Everyone sees where their own requests stand, up to **Ready**, when the book is in Silo's library.",
     "setup_markdown": "1. In Chaptarr, add a root folder for audiobooks, and copy the API key from **Settings > General**.\n2. Enter Chaptarr's address and key below. The address must work from the machine that runs Silo.\n3. In Silo, create an API key with an administrator account and enter it below. The plugin uses it to see which audiobooks are in the library.\n4. Choose your Audible store.\n5. Open **Audiobook Requests** in Silo's menu."
