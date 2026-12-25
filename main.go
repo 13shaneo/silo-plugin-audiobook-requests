@@ -123,22 +123,21 @@ type checks struct {
 
 func (checks) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigurationRequest) (*pluginv1.TestConfigurationResponse, error) {
 	s := parse(req.GetConfig())
-	chaptarr, silo := s.chaptarr(), s.silo()
-	if chaptarr == nil && silo == nil {
-		return &pluginv1.TestConfigurationResponse{Message: "Enter an address and an API key first."}, nil
-	}
-	// Silo doesn't say which section is being edited, so check every one that
-	// is filled in. The messages name the service.
+	// Silo doesn't say which section is being edited, so check Audible and
+	// every section that is filled in. The messages name the service.
 	var problems []string
-	if chaptarr != nil {
-		if err := chaptarr.Check(ctx); err != nil {
+	check := func(err error) {
+		if err != nil {
 			problems = append(problems, internal.Sentence(err))
 		}
 	}
-	if silo != nil {
-		if err := silo.Check(ctx); err != nil {
-			problems = append(problems, internal.Sentence(err))
-		}
+	_, err := s.services().Catalog.Search(ctx, "audiobook", 1)
+	check(err)
+	if c := s.chaptarr(); c != nil {
+		check(c.Check(ctx))
+	}
+	if c := s.silo(); c != nil {
+		check(c.Check(ctx))
 	}
 	if len(problems) > 0 {
 		return &pluginv1.TestConfigurationResponse{Message: strings.Join(problems, " ")}, nil

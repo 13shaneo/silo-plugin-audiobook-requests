@@ -17,15 +17,15 @@ A [Silo](https://github.com/Silo-Server/silo-server) plugin that lets people sea
 ## Install
 
 1. Download the zip for your machine: `amd64` for Intel and AMD, `arm64` for ARM. It is under **Artifacts** on the newest run of the **Build** workflow. GitHub wraps the files in a second zip, so unpack that one first.
-2. In Silo's plugin settings, choose **Upload Plugin** and pick the zip.
-3. Open the plugin's settings and fill in:
+2. As an administrator in Silo, open **Integrations > Plugins > Catalog**. Under **Install from a file**, upload the zip.
+3. Open the plugin under **Installed** and fill in its settings. **Check connection** tests them.
 
 | Setting | Value |
 | --- | --- |
 | Chaptarr address | Chaptarr as Silo's container reaches it, such as `http://192.168.1.10:8789`. `localhost` would mean Silo's own container. |
 | Chaptarr API key | In Chaptarr, under **Settings > General**. |
 | Silo address | Leave it empty, unless Silo listens on another port than 8080 in its container. |
-| Silo API key | Create it in Silo with an administrator account whose profiles have no PIN or content limits. |
+| Silo API key | Create it on Silo's **API Keys** page for an administrator account whose profiles have no PIN or content limits. |
 | Audible store | The country whose store people search. |
 
 Chaptarr needs a default root folder for audiobooks with a quality and a metadata profile, an indexer (Prowlarr can add them), and a download client. Its audiobook folder must also be a folder of an audiobook library in Silo.
