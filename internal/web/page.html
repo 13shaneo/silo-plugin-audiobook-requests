@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>Audiobook Requests</title>
+<style>
+/* Colors follow Silo's own dark theme. */
+:root {
+  --background: #141417; --card: #1c1c20; --raised: #28282e; --border: #34343b;
+  --text: #e8e8ec; --muted: #a4a4ae; --good: #7fd1a0; --busy: #8fb8f5; --wait: #e6c07a; --bad: #f59a9a;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--background); color: var(--text); font: 15px/1.5 "Plus Jakarta Sans", system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 24px 20px 64px; }
+a { color: var(--muted); text-decoration: none; }
+a:hover { color: var(--text); }
+h1 { margin: 8px 0 20px; font-size: 28px; line-height: 1.2; }
+h2 { margin: 28px 0 10px; font-size: 16px; }
+button, input { font: inherit; color: inherit; border-radius: 9px; border: 1px solid var(--border); background: var(--card); min-height: 40px; }
+button { padding: 0 16px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--raised); }
+button:disabled { opacity: .55; cursor: default; }
+button.main { background: var(--text); border-color: var(--text); color: var(--background); }
+button.main:hover { opacity: .9; }
+:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
+input { padding: 0 14px; min-width: 0; width: 100%; }
+input::placeholder { color: var(--muted); }
+nav { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 0 12px; }
+nav button:hover { background: none; color: var(--text); }
+nav button[aria-current=page] { color: var(--text); border-color: var(--text); }
+.count { margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--wait); color: var(--background); font-size: 12px; }
+form { display: flex; gap: 8px; }
+.message { color: var(--muted); padding: 24px 0; }
+.notice { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); }
+.notice p { margin: 0; }
+.error { color: var(--bad); }
+ul { list-style: none; margin: 0; padding: 0; }
+.book { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 4px 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.cover { grid-row: 1 / span 2; width: 88px; height: 88px; border-radius: 8px; object-fit: cover; background: var(--raised); }
+.text { min-width: 0; overflow-wrap: anywhere; }
+.title { font-weight: 700; }
+.detail { color: var(--muted); font-size: 14px; }
+.side { text-align: right; }
+.status { font-weight: 600; font-size: 14px; }
+.good { color: var(--good); } .busy { color: var(--busy); } .wait { color: var(--wait); } .bad { color: var(--bad); }
+.actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.actions:empty { display: none; }
+.actions form { flex: 1 1 100%; flex-wrap: wrap; }
+.actions input { flex: 1 1 200px; width: auto; }
+@media (max-width: 560px) {
+  main { padding: 16px 16px 48px; }
+  .book { grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; }
+  .cover { width: 64px; height: 64px; grid-row: 1; }
+  .side, .actions { grid-column: 2; text-align: left; }
+}
+</style>
+</head>
+<body>
+<main>
+  <a href="/">&larr; Back to Silo</a>
+  <h1>Audiobook Requests</h1>
+  <div id="setup" class="notice" hidden></div>
+  <nav aria-label="Audiobook requests">
+    <button data-tab="search">Search</button>
+    <button data-tab="mine">My requests</button>
+    <button data-tab="all" hidden>All requests<span class="count" id="waiting" hidden></span></button>
+  </nav>
+  <p id="error" class="notice error" role="alert" hidden></p>
+
+  <section id="search" hidden>
+    <form id="find" role="search">
+      <input id="query" type="search" maxlength="200" placeholder="Title, author or narrator" aria-label="Search audiobooks" autocomplete="off">
+      <button class="main">Search</button>
+    </form>
+    <div id="results" aria-live="polite"><p class="message">Search for an audiobook to request it.</p></div>
+  </section>
+  <section id="mine" hidden></section>
+  <section id="all" hidden></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+// The page's address ends in /audiobooks, so this stays under the plugin.
+const api = "audiobooks/api/";
+const labels = {
+  waiting: ["Waiting for approval", "wait"],
+  declined: ["Declined", "bad"],
+  approved: ["Approved", "busy"],
+  searching: ["Looking for a download", "busy"],
+  downloading: ["Downloading", "busy"],
+  importing: ["Almost ready", "busy"],
+  downloaded: ["Almost ready", "busy"],
+  ready: ["Ready to listen", "good"],
+  problem: ["Delayed", "wait"],
+};
+let data = null;    // the last answer about requests
+let found = null;   // the last search results
+let open = null;    // the row that shows a decline or remove form, as "asin action"
+let busy = false;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined));
+  return node;
+}
+
+function showError(text) {
+  $("error").textContent = text;
+  $("error").hidden = !text;
+}
+
+async function call(path, body) {
+  let response;
+  try {
+    response = await fetch(api + path, body && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Silo didn't answer. Check your connection and try again.");
+  }
+  const answer = await response.json().catch(() => ({}));
+  if (response.ok) return answer;
+  if (response.status === 401) throw new Error("Your session has ended. Go back to Silo and open this page again.");
+  throw new Error(typeof answer.error === "string" ? answer.error : "Something went wrong. Try again in a moment.");
+}
+
+async function load() {
+  data = await call("requests");
+  const waiting = (data.all || []).filter((r) => r.status === "waiting").length;
+  document.querySelector("[data-tab=all]").hidden = !data.admin;
+  $("waiting").hidden = !waiting;
+  $("waiting").textContent = waiting;
+  $("setup").hidden = !data.setup;
+  if (data.setup) {
+    $("setup").replaceChildren(
+      el("strong", { textContent: "Finish the setup in this plugin's settings" }),
+      ...data.setup.map((text) => el("p", { textContent: text })));
+  }
+  // Search results show the same requests.
+  const mine = new Map(data.mine.map((r) => [r.asin, r]));
+  for (const [i, book] of (found || []).entries()) {
+    if (mine.has(book.asin)) found[i] = mine.get(book.asin);
+  }
+  render();
+}
+
+// act sends one change and shows its result. Only one runs at a time.
+async function act(path, body) {
+  if (busy) return;
+  busy = true;
+  showError("");
+  document.querySelectorAll(".actions button").forEach((b) => { b.disabled = true; });
+  try {
+    await call(path, body);
+    open = null;
+    if (path === "withdraw" && found) {
+      found = found.map((b) => b.asin === body.asin ? { ...b, status: undefined, mine: false } : b);
+    }
+  } catch (err) {
+    showError(err.message);
+  }
+  try { await load(); } catch (err) { showError(err.message); }
+  busy = false;
+  render();
+}
+
+function button(text, onclick, main) {
+  return el("button", { type: "button", textContent: text, className: main ? "main" : "", disabled: busy, onclick });
+}
+
+function capitalize(text) {
+  return text ? text[0].toUpperCase() + text.slice(1) : "";
+}
+
+function length(minutes) {
+  if (!minutes) return "";
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return [h && h + " hr", m && m + " min"].filter(Boolean).join(" ");
+}
+
+function row(book, view) {
+  const [text, color] = book.status ? labels[book.status] || [book.status, "wait"]
+    : book.in_library ? ["In your library", "good"] : ["", ""];
+  let status = text;
+  if (book.status === "downloading" && book.percent) status += " " + book.percent + "%";
+  if (book.status === "problem" && view === "all") status = "Needs attention";
+  if (book.status && view === "search" && !book.mine) status = book.status === "ready" ? text : "Already requested";
+
+  const lines = [
+    book.authors && "By " + book.authors.join(", "),
+    book.narrators && "Read by " + book.narrators.slice(0, 3).join(", ") + (book.narrators.length > 3 ? " and others" : ""),
+    [book.series, length(book.minutes), (book.released || "").slice(0, 4), capitalize(book.language)].filter(Boolean).join(" \u00b7 "),
+    view === "all" && book.requesters && "Requested by " + book.requesters.join(", "),
+    book.reason && "Reason: " + book.reason,
+    book.note,
+  ].filter(Boolean);
+
+  let cover = el("div", { className: "cover" });
+  if (/^https:\/\//.test(book.cover || "")) {
+    const blank = cover;
+    cover = el("img", { className: "cover", alt: "", loading: "lazy", src: book.cover });
+    cover.onerror = (event) => event.target.replaceWith(blank);
+  }
+
+  return el("li", { className: "book" },
+    cover,
+    el("div", { className: "text" },
+      el("div", { className: "title", textContent: book.title }),
+      book.subtitle ? el("div", { className: "detail", textContent: book.subtitle }) : null,
+      ...lines.map((line) => el("div", { className: "detail", textContent: line }))),
+    el("div", { className: "side" }, status ? el("span", { className: "status " + color, textContent: status }) : null),
+    el("div", { className: "actions" }, ...actions(book, view)));
+}
+
+function actions(book, view) {
+  const asin = book.asin;
+  if (view !== "all") {
+    if (book.status === "waiting" && book.mine) return [button("Cancel request", () => act("withdraw", { asin }))];
+    if (view === "search" && !book.in_library && (!book.status || !book.mine && !["declined", "ready"].includes(book.status))) {
+      return [button(book.status ? "Request too" : "Request", () => act("request", { asin }), true)];
+    }
+    return [];
+  }
+  const show = (action) => () => { open = asin + " " + action; render(); };
+  const close = button("Back", () => { open = null; render(); });
+  if (open === asin + " decline") {
+    const reason = el("input", { maxLength: 200, placeholder: "Reason (optional)", ariaLabel: "Reason for declining" });
+    const form = el("form", {}, reason, el("button", { className: "main", textContent: "Decline" }), close);
+    form.onsubmit = (event) => { event.preventDefault(); act("admin/decline", { asin, reason: reason.value }); };
+    return [form];
+  }
+  if (open === asin + " remove") {
+    return [el("span", { className: "detail", textContent: "Remove this request? Nothing changes in Chaptarr or Silo." }),
+      button("Remove", () => act("admin/remove", { asin }), true), close];
+  }
+  const remove = button("Remove", show("remove"));
+  switch (book.status) {
+    case "waiting": return [button("Approve", () => act("admin/approve", { asin }), true), button("Decline", show("decline"))];
+    case "declined": return [button("Approve after all", () => act("admin/approve", { asin })), remove];
+    case "problem": return [button("Retry", () => act("admin/retry", { asin }), true), button("Mark as ready", () => act("admin/ready", { asin })), remove];
+    case "approved": return book.note ? [button("Try now", () => act("admin/retry", { asin })), remove] : [remove];
+    case "ready": return [remove];
+    default: return [button("Mark as ready", () => act("admin/ready", { asin })), remove];
+  }
+}
+
+function list(books, view, empty) {
+  return books.length ? el("ul", {}, ...books.map((b) => row(b, view))) : el("p", { className: "message", textContent: empty });
+}
+
+function render() {
+  const tab = current();
+  for (const b of document.querySelectorAll("[data-tab]")) {
+    $(b.dataset.tab).hidden = b.dataset.tab !== tab;
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  if (found) $("results").replaceChildren(list(found, "search", "No audiobooks found. Try fewer words."));
+  if (!data) return;
+  $("mine").replaceChildren(list(data.mine, "mine", "You haven't requested any audiobooks yet."));
+  if (data.admin) {
+    const groups = [
+      ["Waiting for you", ["waiting"]],
+      ["Needs attention", ["problem"]],
+      ["In progress", ["approved", "searching", "downloading", "importing", "downloaded"]],
+      ["Finished", ["ready", "declined"]],
+    ].map(([name, statuses]) => [name, (data.all || []).filter((r) => statuses.includes(r.status))]).filter(([, books]) => books.length);
+    $("all").replaceChildren(...(groups.length
+      ? groups.flatMap(([name, books]) => [el("h2", { textContent: name }), list(books, "all", "")])
+      : [list([], "all", "Nobody has requested an audiobook yet.")]));
+  }
+}
+
+function current() {
+  const tab = location.hash.slice(1);
+  return tab === "mine" || tab === "all" && data?.admin ? tab : "search";
+}
+
+for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => { open = null; location.hash = b.dataset.tab; };
+window.onhashchange = render;
+
+let latest = 0;
+$("find").onsubmit = async (event) => {
+  event.preventDefault();
+  const text = $("query").value.trim();
+  if (!text) return;
+  const mine = ++latest;
+  showError("");
+  found = null;
+  $("results").replaceChildren(el("p", { className: "message", textContent: "Searching\u2026" }));
+  try {
+    const { books } = await call("search?q=" + encodeURIComponent(text));
+    if (mine !== latest) return;
+    found = books;
+    render();
+  } catch (err) {
+    if (mine !== latest) return;
+    $("results").replaceChildren();
+    showError(err.message);
+  }
+};
+
+render();
+load().catch((err) => showError(err.message));
+// Refresh quietly, but not under someone who is typing a reason.
+setInterval(() => {
+  if (!document.hidden && !busy && !open) load().catch(() => {});
+}, 15000);
+</script>
+</body>
+</html>

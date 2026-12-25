@@ -1,0 +1,130 @@
+{
+  "plugin_id": "13shaneo.audiobook-requests",
+  "version": "0.1.0",
+  "checksum": "__CHECKSUM__",
+  "silo_api_version": "v1",
+  "metadata": {
+    "configuration_check": true
+  },
+  "presentation": {
+    "display_name": "Audiobook Requests",
+    "summary": "Search for and request audiobooks inside Silo. An administrator approves them and Chaptarr downloads them.",
+    "description_markdown": "Adds an **Audiobook Requests** page to Silo's menu in a browser.\n\n- Anyone who is signed in can search Audible's catalog and request a book.\n- An administrator approves or declines each request on the same page.\n- Approved books go to **Chaptarr**, which finds and downloads them.\n- Everyone sees where their own requests stand, up to **Ready**, when the book is in Silo's library.",
+    "setup_markdown": "1. In Chaptarr, add a root folder for audiobooks, and copy the API key from **Settings > General**.\n2. Enter Chaptarr's address and key below. The address must work from the machine that runs Silo.\n3. In Silo, create an API key with an administrator account and enter it below. The plugin uses it to see which audiobooks are in the library.\n4. Choose your Audible store.\n5. Open **Audiobook Requests** in Silo's menu."
+  },
+  "supported_platforms": [
+    { "os": "linux", "arch": "amd64" },
+    { "os": "linux", "arch": "arm64" }
+  ],
+  "capabilities": [
+    {
+      "type": "http_routes.v1",
+      "id": "page",
+      "display_name": "Audiobook Requests page",
+      "description": "The page where people search for, request and approve audiobooks."
+    },
+    {
+      "type": "scheduled_task.v1",
+      "id": "follow",
+      "display_name": "Follow audiobook requests",
+      "description": "Sends approved audiobooks to Chaptarr and checks how their downloads are going.",
+      "scheduled_task": {
+        "default_trigger": { "type": "interval", "interval_ms": 60000 }
+      }
+    }
+  ],
+  "http_routes": [
+    {
+      "id": "page",
+      "method": "GET",
+      "path": "/audiobooks",
+      "access": "authenticated",
+      "navigable": true,
+      "navigation_kind": "user",
+      "navigation_label": "Audiobook Requests"
+    },
+    { "id": "read", "method": "GET", "path": "/audiobooks/api/*", "access": "authenticated" },
+    { "id": "request", "method": "POST", "path": "/audiobooks/api/request", "access": "authenticated" },
+    { "id": "withdraw", "method": "POST", "path": "/audiobooks/api/withdraw", "access": "authenticated" },
+    { "id": "decide", "method": "POST", "path": "/audiobooks/api/admin/*", "access": "admin" }
+  ],
+  "global_config_schema": [
+    {
+      "key": "chaptarr",
+      "title": "Chaptarr",
+      "description": "Finds and downloads approved books.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\"}}}",
+      "admin_form": {
+        "fields": [
+          {
+            "key": "url",
+            "label": "Address",
+            "description": "As Silo's machine reaches it, not your browser.",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://192.168.1.10:8789"
+          },
+          {
+            "key": "api_key",
+            "label": "API key",
+            "description": "In Chaptarr, under Settings > General.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "silo",
+      "title": "Silo library",
+      "description": "Lets the plugin see which audiobooks are in your library.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"api_key\":{\"type\":\"string\"}}}",
+      "admin_form": {
+        "fields": [
+          {
+            "key": "url",
+            "label": "Address",
+            "description": "Leave this empty unless Silo listens on another port.",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://127.0.0.1:8080"
+          },
+          {
+            "key": "api_key",
+            "label": "API key",
+            "description": "Create it in Silo with an administrator account.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "audible",
+      "title": "Audible",
+      "description": "Which store people search.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"region\":{\"type\":\"string\"}}}",
+      "admin_form": {
+        "fields": [
+          {
+            "key": "region",
+            "label": "Store",
+            "control": "ADMIN_FORM_CONTROL_SELECT",
+            "default_value": "us",
+            "options": [
+              { "value": "us", "label": "United States" },
+              { "value": "uk", "label": "United Kingdom" },
+              { "value": "ca", "label": "Canada" },
+              { "value": "au", "label": "Australia" },
+              { "value": "de", "label": "Germany" },
+              { "value": "fr", "label": "France" },
+              { "value": "it", "label": "Italy" },
+              { "value": "es", "label": "Spain" },
+              { "value": "in", "label": "India" },
+              { "value": "jp", "label": "Japan" },
+              { "value": "br", "label": "Brazil" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
