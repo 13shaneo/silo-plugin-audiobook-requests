@@ -331,29 +331,13 @@ func (s *Service) step(ctx context.Context, r *Request) {
 			r.Note = "Chaptarr isn't set up. Add it in the plugin's settings."
 			return
 		}
-		progress, err := services.Downloader.Progress(ctx, r.ChaptarrID)
-		if errors.Is(err, chaptarr.ErrGone) {
-			r.Status, r.ChaptarrID, r.Percent, r.Note = Problem, 0, 0, internal.Sentence(err)
-			return
-		}
-		if err != nil {
-			r.Note = internal.Sentence(err) // keep the last known status
-			return
-		}
-		r.Percent, r.Note = progress.Percent, progress.Message
-		switch progress.Stage {
-		case chaptarr.Searching:
-			r.Status = Searching
-		case chaptarr.Downloading:
-			r.Status = Downloading
-		case chaptarr.Importing:
-			r.Status = Importing
-		case chaptarr.Blocked:
-			r.Status = Problem
-		case chaptarr.Imported:
-			r.Status = Downloaded
-		}
+		track(ctx, services.Downloader, r)
+		// Chaptarr can file a download under another entry for the same book.
+		// It then never finishes this one, though Silo has the book.
 		if r.Status != Downloaded {
+			if inLibrary(ctx, services.Library, r.Book) {
+				r.Status, r.Note, r.Percent = Ready, "", 0
+			}
 			return
 		}
 	}
@@ -371,13 +355,46 @@ func (s *Service) step(ctx context.Context, r *Request) {
 	}
 }
 
+// track asks Chaptarr how r's download is going.
+func track(ctx context.Context, downloader Downloader, r *Request) {
+	progress, err := downloader.Progress(ctx, r.ChaptarrID)
+	if errors.Is(err, chaptarr.ErrGone) {
+		r.Status, r.ChaptarrID, r.Percent, r.Note = Problem, 0, 0, internal.Sentence(err)
+		return
+	}
+	if err != nil {
+		r.Note = internal.Sentence(err) // keep the last known status
+		return
+	}
+	r.Percent, r.Note = progress.Percent, progress.Message
+	switch progress.Stage {
+	case chaptarr.Searching:
+		r.Status = Searching
+	case chaptarr.Downloading:
+		r.Status = Downloading
+	case chaptarr.Importing:
+		r.Status = Importing
+	case chaptarr.Blocked:
+		r.Status = Problem
+	case chaptarr.Imported:
+		r.Status = Downloaded
+	}
+}
+
+// inLibrary reports whether Silo surely has the book.
+func inLibrary(ctx context.Context, library Library, book audible.Book) bool {
+	if library == nil {
+		return false
+	}
+	id, err := library.Find(ctx, book)
+	return err == nil && id != ""
+}
+
 // order sends an approved book to Chaptarr, unless Silo has it by now.
 func (s *Service) order(ctx context.Context, services Services, r *Request) {
-	if services.Library != nil {
-		if id, _ := services.Library.Find(ctx, r.Book); id != "" {
-			r.Status, r.Note = Ready, ""
-			return
-		}
+	if inLibrary(ctx, services.Library, r.Book) {
+		r.Status, r.Note = Ready, ""
+		return
 	}
 	if services.Downloader == nil {
 		r.Note = "Chaptarr isn't set up. Add it in the plugin's settings."

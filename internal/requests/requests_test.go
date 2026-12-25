@@ -344,3 +344,19 @@ func TestWithoutSettings(t *testing.T) {
 		t.Fatalf("Approve() = %+v, %v", got, err)
 	}
 }
+
+// Chaptarr can import a download under another entry for the same book. The
+// requested entry then stays blocked and never gets a file.
+func TestReadyWhenChaptarrFiledItElsewhere(t *testing.T) {
+	r := newRig(t)
+	r.create(anna)
+	r.approve()
+	r.dl.progress = chaptarr.Progress{Stage: chaptarr.Blocked, Message: "Imported files do not match the grabbed book rows"}
+	r.tick()
+	r.want(Problem)
+	r.lib.id = "book"
+	r.tick()
+	if got := r.want(Ready); got.Note != "" {
+		t.Fatalf("note = %q", got.Note)
+	}
+}
