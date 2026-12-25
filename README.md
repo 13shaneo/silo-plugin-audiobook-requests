@@ -17,8 +17,8 @@ A [Silo](https://github.com/Silo-Server/silo-server) plugin that lets people sea
 ## Install
 
 1. Download the zip for your machine: `amd64` for Intel and AMD, `arm64` for ARM. It is under **Artifacts** on the newest run of the **Build** workflow. GitHub wraps the files in a second zip, so unpack that one first.
-2. As an administrator in Silo, open **Integrations > Plugins > Catalog**. Under **Install from a file**, upload the zip.
-3. Open the plugin under **Installed** and fill in its settings. **Check connection** tests them.
+2. As an administrator in Silo, open **Integrations > Plugins > Catalog**. Under **Install from a file**, at the bottom, choose the zip and then press **Upload**.
+3. Switch to the **Installed** tab, because the catalog doesn't list uploaded plugins. Open **Audiobook Requests** and fill in its settings. **Check connection** tests them.
 
 | Setting | Value |
 | --- | --- |
